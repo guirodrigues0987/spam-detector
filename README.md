@@ -2,8 +2,19 @@
 
 [![CI](https://github.com/guirodrigues0987/spam-detector/actions/workflows/ci.yml/badge.svg)](https://github.com/guirodrigues0987/spam-detector/actions/workflows/ci.yml)
 
-Production-grade SMS spam detection service. Work in progress: the model and evaluation
-are done; API, Docker, CI/CD, deploy, MLOps and monitoring are next.
+Production-grade SMS spam detection service, from training to monitoring: a scikit-learn
+model behind a FastAPI API, shipped as a Docker image, retrained through an MLflow quality
+gate and observed with Prometheus, Grafana and Evidently.
+
+## Status
+
+- [x] Model training and evaluation, reproducible from a pinned dataset
+- [x] REST API with input validation, health check and structured logs
+- [x] Docker image (multi-stage, non-root, read-only filesystem)
+- [x] CI/CD: lint, tests, container smoke test and image publishing to GHCR
+- [x] MLOps: experiment tracking, model registry and quality gate (MLflow)
+- [x] Monitoring: metrics, dashboard and drift report
+- [ ] Public deployment
 
 ## Quick start
 
@@ -13,7 +24,9 @@ python -m venv .venv && .venv/Scripts/activate && pip install -e ".[dev]" && pyt
 
 On Linux/macOS use `source .venv/bin/activate` instead of `.venv/Scripts/activate`.
 
-`run_all.py` downloads the dataset (checksum-verified), trains the model and evaluates it.
+`run_all.py` downloads the dataset (checksum-verified), trains the baseline model and evaluates
+it. To train and evaluate the champion instead, the one the Docker image serves, run
+`python scripts/train.py --analyzer char_wb` and then `python scripts/evaluate.py`.
 Artifacts land in `artifacts/`: `model.joblib`, `metadata.json`, `metrics.json`, `pr_curve.png`.
 
 Run the tests and the linter with `pytest` and `ruff check .`.
@@ -70,14 +83,24 @@ curl http://127.0.0.1:8000/health
 - **Data:** [SMS Spam Collection (UCI)](https://archive.ics.uci.edu/dataset/228/sms+spam+collection),
   5,572 messages. 403 exact duplicates are removed *before* the split so copies cannot leak
   from train to test. Spam is ~12.6% of the data.
-- **Model:** scikit-learn `Pipeline` of TF-IDF (unigrams + bigrams) and logistic regression with
+- **Model:** scikit-learn `Pipeline` of TF-IDF and logistic regression with
   `class_weight="balanced"`. Stratified 80/20 split, fixed seed.
+- **Two configurations:** the baseline uses word n-grams (unigrams + bigrams); the current
+  champion, served by the Docker image, uses character n-grams (`char_wb`).
 - **Reproducibility:** the dataset SHA-256 is pinned, and `metadata.json` records the seed,
   library versions, dataset hash and hyperparameters of every trained model.
 
 ## Results (held-out test set, 1,034 messages)
 
-PR-AUC: **0.958**
+| Model | PR-AUC | Precision at 0.5 |
+|-------|--------|------------------|
+| Baseline (word n-grams) | 0.9579 | 0.9023 |
+| **Champion (character n-grams)** | **0.9876** | **0.9612** |
+
+How the champion was chosen is described in
+[Retraining with a quality gate](#retraining-with-a-quality-gate-mlflow).
+
+Threshold sweep of the **baseline**:
 
 | Threshold | Precision | Recall | F1    | False positives | False negatives |
 |-----------|-----------|--------|-------|-----------------|-----------------|
@@ -97,7 +120,7 @@ The two errors have different costs:
 
 Because of that, accuracy is not used (a model that always says "not spam" scores ~87%) and the
 decision threshold is **configurable** (`SPAM_THRESHOLD`, default 0.5) instead of hard-coded.
-Raising it trades recall for precision: at 0.7 the model produces 4 false positives instead of
+Raising it trades recall for precision: at 0.7 the baseline produces 4 false positives instead of
 13, at the price of 11 more missed spam messages. The right value depends on the product, and
 the table above is what to look at when choosing it.
 
@@ -162,7 +185,7 @@ dashboard move: `python scripts/simulate_traffic.py --n 300`.
 starts a Prometheus endpoint (`/metrics`) on it, bound to `METRICS_HOST` (default `127.0.0.1`);
 leaving it unset starts nothing. `docker-compose.yml` sets port 9100 and only exposes it to the
 compose network, so Prometheus can scrape `api:9100` but neither the host nor the internet can.
-A deploy that publishes a single port, like the Hugging Face Space, never exposes telemetry,
+A deploy that publishes only the API port never exposes telemetry,
 and `/metrics` on the API port returns 404.
 
 **Metrics** (`src/spam_detector/metrics.py`): request count by route and status, latency
