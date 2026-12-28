@@ -22,3 +22,8 @@ AWS (planned).
 - Work on short branches (feat/..., fix/...) and open a PR instead of committing to main.
   Reference the issue in the PR ("Closes #N").
 - `pytest` and `ruff check .` must pass before committing.
+
+## Project status
+`docs/STATUS.md` holds the current state, what was ruled out and the next step. Update it at the end of a session and remove what is no longer true.
+
+@docs/STATUS.md
