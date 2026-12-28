@@ -28,6 +28,7 @@ mlops = [
 ]
 monitoring = [
     "evidently>=0.7",
+    "pandas<3.1",  # evidently 0.7 imports a pandas internal that 3.1 removed
 ]
 
 [tool.setuptools.packages.find]
